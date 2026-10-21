@@ -14,8 +14,9 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write       # for AWS OIDC authentication
   pull-requests: write  # for posting `terraform plan` as a PR comment
-  checks: write          # for the tflint/tfsec/security annotation surface
+  checks: write         # for the tflint/tfsec/security annotation surface
 
 env:
   JAVA_VERSION: '21'
@@ -35,7 +36,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
@@ -86,9 +87,12 @@ jobs:
         uses: terraform-linters/setup-tflint@v4
         with:
           tflint_version: latest
+          github_token: ${{ secrets.GITHUB_TOKEN }}
       - run: tflint --recursive --init
         working-directory: terraform
         continue-on-error: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: tfsec
         uses: aquasecurity/tfsec-action@v1.0.3
@@ -101,7 +105,7 @@ jobs:
   ###########################################################################
   terraform-plan:
     name: terraform plan (dev)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && (secrets.AWS_ROLE_TO_ASSUME != '' || secrets.AWS_ACCESS_KEY_ID != '')
     runs-on: ubuntu-latest
     needs: [build, terraform-lint]
     timeout-minutes: 10
@@ -116,7 +120,7 @@ jobs:
 
       # Re-use OIDC if configured; fall back to long-lived secrets otherwise.
       - name: Configure AWS credentials (OIDC)
-        if: hashFiles('.github/workflows/ci.yml') != '' && env.AWS_ROLE_TO_ASSUME != ''
+        if: secrets.AWS_ROLE_TO_ASSUME != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
@@ -124,12 +128,20 @@ jobs:
           aws-region: ap-southeast-1
 
       - name: Configure AWS credentials (access keys)
-        if: env.AWS_ROLE_TO_ASSUME == ''
+        if: secrets.AWS_ROLE_TO_ASSUME == '' && secrets.AWS_ACCESS_KEY_ID != ''
         uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ap-southeast-1
+
+      # Terraform needs target/function.zip to evaluate filebase64sha256 during plan
+      - name: Ensure dummy function zip for planning
+        run: |
+          mkdir -p target
+          if [ ! -f target/function.zip ]; then
+            touch target/.dummy && zip -j target/function.zip target/.dummy
+          fi
 
       - name: terraform init
         working-directory: terraform/envs/dev
@@ -150,12 +162,15 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const plan = fs.readFileSync('terraform/envs/dev/plan.txt', 'utf8');
-            const truncated = plan.length > 60000 ? plan.slice(0, 60000) + '\n...truncated...' : plan;
-            const body = `#### \`terraform plan\` (dev)\n<details><summary>show plan</summary>\n\n\`\`\`hcl\n${truncated}\n\`\`\`\n</details>`;
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body,
-            });
+            const planPath = 'terraform/envs/dev/plan.txt';
+            if (fs.existsSync(planPath)) {
+              const plan = fs.readFileSync(planPath, 'utf8');
+              const truncated = plan.length > 60000 ? plan.slice(0, 60000) + '\n...truncated...' : plan;
+              const body = `#### \`terraform plan\` (dev)\n<details><summary>show plan</summary>\n\n\`\`\`hcl\n${truncated}\n\`\`\`\n</details>`;
+              github.rest.issues.createComment({
+                issue_number: context.issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body,
+              });
+            }
