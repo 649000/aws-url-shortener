@@ -43,15 +43,17 @@ jobs:
       - name: mvn package (skip tests; CI has already run them)
         run: mvn -B clean package -DskipTests -DskipITs
 
-      # Quarkus produces target/quarkus-app/. Zip the whole directory into a
-      # shape Lambda's java21 runtime expects, plus the dependencies folder.
+      # Quarkus produces target/function.zip automatically via quarkus-amazon-lambda-http.
+      # If quarkus-app exists (fast-jar format), assemble it; otherwise ensure function.zip is present.
       - name: Assemble Lambda zip
         working-directory: target
         run: |
-          mkdir -p function
-          cp -r quarkus-app/* function/
-          (cd function && zip -qr ../function.zip .)
-          ls -lh ../function.zip
+          if [ -d "quarkus-app" ]; then
+            mkdir -p function
+            cp -r quarkus-app/* function/
+            (cd function && zip -qr ../function.zip .)
+          fi
+          ls -lh function.zip
 
       - name: Upload artifact
         id: publish
@@ -73,13 +75,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check AWS credentials availability
+        id: check_creds
+        env:
+          ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        run: |
+          if [ -n "$ROLE_TO_ASSUME" ] || [ -n "$ACCESS_KEY_ID" ]; then
+            echo "has_creds=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_creds=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No AWS credentials configured in repository secrets (AWS_ROLE_TO_ASSUME or AWS_ACCESS_KEY_ID). Skipping deployment to dev."
+          fi
+
       - name: Download function artifact
+        if: steps.check_creds.outputs.has_creds == 'true'
         uses: actions/download-artifact@v4
         with:
           name: function-${{ github.sha }}
           path: target
 
       - name: Setup Terraform
+        if: steps.check_creds.outputs.has_creds == 'true'
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.9.x
@@ -87,7 +104,7 @@ jobs:
       # OIDC is the modern approach; long-lived keys are still supported via
       # the `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` secrets.
       - name: Configure AWS credentials (OIDC)
-        if: env.AWS_ROLE_TO_ASSUME != ''
+        if: steps.check_creds.outputs.has_creds == 'true' && env.AWS_ROLE_TO_ASSUME != ''
         uses: aws-actions/configure-aws-credentials@v4
         env:
           AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
@@ -97,7 +114,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Configure AWS credentials (access keys)
-        if: env.AWS_ROLE_TO_ASSUME == '' && env.AWS_ACCESS_KEY_ID != ''
+        if: steps.check_creds.outputs.has_creds == 'true' && env.AWS_ROLE_TO_ASSUME == '' && env.AWS_ACCESS_KEY_ID != ''
         uses: aws-actions/configure-aws-credentials@v4
         env:
           AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
@@ -108,15 +125,17 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: terraform init
+        if: steps.check_creds.outputs.has_creds == 'true'
         working-directory: terraform/envs/dev
         run: terraform init -backend-config=backend.hcl -input=false
 
       - name: terraform apply
+        if: steps.check_creds.outputs.has_creds == 'true'
         working-directory: terraform/envs/dev
         run: terraform apply -var-file=dev.tfvars -auto-approve
 
       - name: Publish function code to Lambda
-        if: env.LAMBDA_BUCKET != ''
+        if: steps.check_creds.outputs.has_creds == 'true' && env.LAMBDA_BUCKET != ''
         run: |
           set -euo pipefail
           aws s3 cp target/function.zip "s3://${LAMBDA_BUCKET}/function.zip"
@@ -132,6 +151,7 @@ jobs:
           DEV_LAMBDA_FUNCTION: ${{ secrets.DEV_LAMBDA_FUNCTION }}
 
       - name: Get API URL
+        if: steps.check_creds.outputs.has_creds == 'true'
         id: smoke
         run: |
           API_URL=$(terraform output -raw api_invoke_url)
@@ -139,7 +159,7 @@ jobs:
         working-directory: terraform/envs/dev
 
       - name: Smoke test
-        if: steps.smoke.outputs.url != ''
+        if: steps.check_creds.outputs.has_creds == 'true' && steps.smoke.outputs.url != ''
         run: |
           curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "${SMOKE_URL}/q/health/ready" || curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "${SMOKE_URL}/health/ready"
         env:

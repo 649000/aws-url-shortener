@@ -61,12 +61,17 @@ jobs:
       - name: mvn package
         run: mvn -B clean package -DskipTests -DskipITs
 
+      # Quarkus produces target/function.zip automatically via quarkus-amazon-lambda-http.
+      # If quarkus-app exists (fast-jar format), assemble it; otherwise ensure function.zip is present.
       - name: Assemble Lambda zip
         working-directory: target
         run: |
-          mkdir -p function
-          cp -r quarkus-app/* function/
-          (cd function && zip -qr ../function.zip .)
+          if [ -d "quarkus-app" ]; then
+            mkdir -p function
+            cp -r quarkus-app/* function/
+            (cd function && zip -qr ../function.zip .)
+          fi
+          ls -lh function.zip
 
       - name: Upload function artifact
         uses: actions/upload-artifact@v4
