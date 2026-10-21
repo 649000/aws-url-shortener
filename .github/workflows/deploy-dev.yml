@@ -87,16 +87,21 @@ jobs:
       # OIDC is the modern approach; long-lived keys are still supported via
       # the `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` secrets.
       - name: Configure AWS credentials (OIDC)
-        if: secrets.AWS_ROLE_TO_ASSUME != ''
+        if: env.AWS_ROLE_TO_ASSUME != ''
         uses: aws-actions/configure-aws-credentials@v4
+        env:
+          AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           role-session-name: gha-deploy-dev
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Configure AWS credentials (access keys)
-        if: secrets.AWS_ROLE_TO_ASSUME == '' && secrets.AWS_ACCESS_KEY_ID != ''
+        if: env.AWS_ROLE_TO_ASSUME == '' && env.AWS_ACCESS_KEY_ID != ''
         uses: aws-actions/configure-aws-credentials@v4
+        env:
+          AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -111,7 +116,7 @@ jobs:
         run: terraform apply -var-file=dev.tfvars -auto-approve
 
       - name: Publish function code to Lambda
-        if: secrets.DEV_LAMBDA_BUCKET != ''
+        if: env.LAMBDA_BUCKET != ''
         run: |
           set -euo pipefail
           aws s3 cp target/function.zip "s3://${LAMBDA_BUCKET}/function.zip"

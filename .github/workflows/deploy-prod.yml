@@ -76,23 +76,28 @@ jobs:
           retention-days: 7
 
       - name: Configure AWS credentials (OIDC)
-        if: secrets.AWS_ROLE_TO_ASSUME_PROD != ''
+        if: env.AWS_ROLE_TO_ASSUME_PROD != ''
         uses: aws-actions/configure-aws-credentials@v4
+        env:
+          AWS_ROLE_TO_ASSUME_PROD: ${{ secrets.AWS_ROLE_TO_ASSUME_PROD }}
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME_PROD }}
           role-session-name: gha-deploy-prod
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Configure AWS credentials (access keys)
-        if: secrets.AWS_ROLE_TO_ASSUME_PROD == '' && secrets.AWS_ACCESS_KEY_ID_PROD != ''
+        if: env.AWS_ROLE_TO_ASSUME_PROD == '' && env.AWS_ACCESS_KEY_ID_PROD != ''
         uses: aws-actions/configure-aws-credentials@v4
+        env:
+          AWS_ROLE_TO_ASSUME_PROD: ${{ secrets.AWS_ROLE_TO_ASSUME_PROD }}
+          AWS_ACCESS_KEY_ID_PROD: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PROD }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Publish function code to S3
-        if: secrets.PROD_LAMBDA_BUCKET != ''
+        if: env.LAMBDA_BUCKET != ''
         run: |
           aws s3 cp target/function.zip "s3://${LAMBDA_BUCKET}/function.zip"
         env:
@@ -119,16 +124,21 @@ jobs:
           terraform_version: 1.9.x
 
       - name: Configure AWS credentials (OIDC)
-        if: secrets.AWS_ROLE_TO_ASSUME_PROD != ''
+        if: env.AWS_ROLE_TO_ASSUME_PROD != ''
         uses: aws-actions/configure-aws-credentials@v4
+        env:
+          AWS_ROLE_TO_ASSUME_PROD: ${{ secrets.AWS_ROLE_TO_ASSUME_PROD }}
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME_PROD }}
           role-session-name: gha-deploy-prod
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Configure AWS credentials (access keys)
-        if: secrets.AWS_ROLE_TO_ASSUME_PROD == '' && secrets.AWS_ACCESS_KEY_ID_PROD != ''
+        if: env.AWS_ROLE_TO_ASSUME_PROD == '' && env.AWS_ACCESS_KEY_ID_PROD != ''
         uses: aws-actions/configure-aws-credentials@v4
+        env:
+          AWS_ROLE_TO_ASSUME_PROD: ${{ secrets.AWS_ROLE_TO_ASSUME_PROD }}
+          AWS_ACCESS_KEY_ID_PROD: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PROD }}
@@ -141,7 +151,8 @@ jobs:
       - name: terraform plan (saved for the audit log)
         working-directory: terraform/envs/prod
         run: terraform plan -var-file=prod.tfvars -out=tfplan -no-color
-        # PR-comment-style artifact for easy review by approvers.
+
+      # Upload plan artifact for easy review by approvers.
       - name: Upload plan artifact
         uses: actions/upload-artifact@v4
         with:
@@ -154,7 +165,7 @@ jobs:
         run: terraform apply -input=false tfplan
 
       - name: Publish function code to Lambda
-        if: secrets.PROD_LAMBDA_BUCKET != ''
+        if: env.LAMBDA_BUCKET != ''
         run: |
           LAMBDA_FUNCTION=$(terraform output -raw lambda_function_name)
           aws lambda update-function-code \
